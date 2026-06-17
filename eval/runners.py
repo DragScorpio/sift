@@ -1,22 +1,44 @@
 """Eval runners. Results are versioned under ``eval/results/`` so regressions are visible across commits.
 
-The eval is a first-class deliverable, not an afterthought. Worker: implement and keep slices small so
-LLM cost stays low; cache model responses where possible.
+The implementation lives in the installed package (``sift.evaluation``) so it imports cleanly from both
+the ``sift`` CLI and here; this module re-exports the blueprint-named runners and adds a standalone entry
+point (``python eval/runners.py --db sift.duckdb --labels data/anomaly_label.csv``).
 """
 
 from __future__ import annotations
 
+import argparse
+import json
 
-def run_template_coverage(con) -> dict:
-    """Fraction of log lines parsed to a template; optionally compare vs a drain3 baseline."""
-    raise NotImplementedError
+from sift.evaluation import (  # noqa: F401  (re-exported for the blueprint's API surface)
+    load_labels,
+    run_anomaly_metrics,
+    run_groundedness,
+    run_template_coverage,
+    save_results,
+)
+from sift.store.schema import connect
 
 
-def run_anomaly_metrics(con, labels_path: str) -> dict:
-    """Precision / recall / F1 of detected anomalies vs ground-truth labels."""
-    raise NotImplementedError
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Sift eval runners")
+    parser.add_argument("--db", default="sift.duckdb")
+    parser.add_argument("--labels", required=True, help="path to anomaly_label.csv")
+    args = parser.parse_args(argv)
+
+    con = connect(args.db)
+    try:
+        results = {
+            "template_coverage": run_template_coverage(con),
+            "anomaly_metrics": run_anomaly_metrics(con, args.labels),
+        }
+    finally:
+        con.close()
+    path = save_results(results)
+    print(json.dumps(results, indent=2))
+    print(f"saved -> {path}")
+    return 0
 
 
-def run_groundedness(summary: dict, con) -> dict:
-    """Fraction of cited event/template ids that actually exist in the store (deterministic)."""
-    raise NotImplementedError
+if __name__ == "__main__":
+    raise SystemExit(main())

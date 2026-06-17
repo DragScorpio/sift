@@ -17,6 +17,8 @@ data/*
 # DuckDB stores
 *.duckdb
 
-# Eval outputs: keep the folder, not the (potentially large) generated results
+# Eval outputs: keep the folder + the canonical latest.json (so numbers are versioned and
+# regressions show up in diffs), but not the timestamped runs or generated reports.
 eval/results/*
 !eval/results/.gitkeep
+!eval/results/latest.json

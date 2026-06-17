@@ -1,0 +1,87 @@
+{
+  "stamp": 1781720339,
+  "template_coverage": {
+    "lines_read": 252433,
+    "lines_parsed": 252433,
+    "events": 252433,
+    "templates": 29,
+    "coverage": 1.0
+  },
+  "anomaly_metrics": {
+    "rare_entity_share": 0.05,
+    "error_levels": [],
+    "blocks_in_store": 10000,
+    "blocks_labeled": 10000,
+    "blocks_evaluated": 10000,
+    "blocks_unlabeled_in_store": 0,
+    "labeled_anomalous": 423,
+    "predicted_anomalous": 344,
+    "tp": 337,
+    "fp": 7,
+    "fn": 86,
+    "tn": 9570,
+    "precision": 0.979651,
+    "recall": 0.79669,
+    "f1": 0.878748
+  },
+  "anomaly_threshold_sweep": [
+    {
+      "rare_entity_share": 0.005,
+      "rare_templates": 16,
+      "predicted": 40,
+      "tp": 37,
+      "fp": 3,
+      "fn": 386,
+      "precision": 0.925,
+      "recall": 0.08747,
+      "f1": 0.159827
+    },
+    {
+      "rare_entity_share": 0.01,
+      "rare_templates": 18,
+      "predicted": 202,
+      "tp": 195,
+      "fp": 7,
+      "fn": 228,
+      "precision": 0.965347,
+      "recall": 0.460993,
+      "f1": 0.624
+    },
+    {
+      "rare_entity_share": 0.02,
+      "rare_templates": 19,
+      "predicted": 344,
+      "tp": 337,
+      "fp": 7,
+      "fn": 86,
+      "precision": 0.979651,
+      "recall": 0.79669,
+      "f1": 0.878748
+    },
+    {
+      "rare_entity_share": 0.05,
+      "rare_templates": 19,
+      "predicted": 344,
+      "tp": 337,
+      "fp": 7,
+      "fn": 86,
+      "precision": 0.979651,
+      "recall": 0.79669,
+      "f1": 0.878748
+    }
+  ],
+  "groundedness": {
+    "total_citations": 6,
+    "event_ids_cited": 3,
+    "event_ids_valid": 3,
+    "template_ids_cited": 3,
+    "template_ids_valid": 3,
+    "grounded_fraction": 1.0,
+    "invalid_event_ids": [],
+    "invalid_template_ids": []
+  },
+  "ai_provider": {
+    "provider": "offline",
+    "model": "offline-deterministic"
+  }
+}
