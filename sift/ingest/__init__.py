@@ -30,6 +30,7 @@ class IngestStats:
 
 
 def get_adapter(name: str) -> FormatAdapter:
+    """Look up a format adapter by name (e.g. ``"hdfs"``)."""
     try:
         return ADAPTERS[name.lower()]()
     except KeyError as exc:  # pragma: no cover - guarded by CLI choices

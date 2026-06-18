@@ -113,6 +113,7 @@ def template_frequencies(con: duckdb.DuckDBPyConnection) -> list[dict]:
 
 
 def sample_event_ids(con: duckdb.DuckDBPyConnection, template_id: str, limit: int = 5) -> list[int]:
+    """A few example event ids for a template, used as supporting evidence in the report."""
     rows = con.execute(
         "SELECT event_id FROM events WHERE template_id = ? ORDER BY event_id LIMIT ?",
         [template_id, limit],
@@ -144,6 +145,7 @@ def existing_event_ids(con: duckdb.DuckDBPyConnection, ids: list[int]) -> set[in
 
 
 def existing_template_ids(con: duckdb.DuckDBPyConnection, ids: list[str]) -> set[str]:
+    """Subset of ``ids`` that actually exist — the template side of the groundedness check."""
     if not ids:
         return set()
     placeholders = ", ".join("?" for _ in ids)
@@ -156,6 +158,7 @@ def existing_template_ids(con: duckdb.DuckDBPyConnection, ids: list[str]) -> set
 def error_events(
     con: duckdb.DuckDBPyConnection, levels: tuple[str, ...] = ("ERROR", "WARN", "FATAL")
 ) -> list[dict]:
+    """All events at error-ish severity (ERROR/WARN/FATAL by default), oldest first."""
     placeholders = ", ".join("?" for _ in levels)
     rows = con.execute(
         f"SELECT event_id, ts, template_id, params, raw, source, entity_id, level "
@@ -236,6 +239,7 @@ def entities_touching_templates(
 def entities_with_levels(
     con: duckdb.DuckDBPyConnection, levels: tuple[str, ...] = ("ERROR", "WARN", "FATAL")
 ) -> set[str]:
+    """Blocks that carry at least one event at any of the given severities."""
     placeholders = ", ".join("?" for _ in levels)
     rows = con.execute(
         f"SELECT DISTINCT entity_id FROM events "

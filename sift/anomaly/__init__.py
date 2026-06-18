@@ -33,6 +33,7 @@ DEFAULT_SPIKE_K = 3.0
 
 
 def _rare_rows(con, rare_entity_share: float) -> list[dict]:
+    """Templates that occur in at most ``rare_entity_share`` of blocks, rarest first."""
     freqs = db.template_frequencies(con)
     n_entities = len(db.distinct_entities(con))
     rare = []

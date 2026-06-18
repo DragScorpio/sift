@@ -28,6 +28,7 @@ _PROVIDER_NAMES = {
 
 
 def _client_meta(client) -> dict:
+    """Name + model of whichever LLM provider is active, for the report byline."""
     return {
         "provider": _PROVIDER_NAMES.get(type(client).__name__, "unknown"),
         "model": getattr(client, "model", None),
@@ -48,6 +49,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
 
 
 def _run_signals(con, args):
+    """Run both anomaly signals plus the block-level prediction; shared by analyze and eval."""
     rare = anomaly.rare_templates(con, top_n=args.top_n, rare_entity_share=args.rare_share)
     spikes = anomaly.error_rate_spike(con, window_seconds=args.window_seconds, k=args.k)
     predicted = anomaly.predict_anomalous_entities(con, rare_entity_share=args.rare_share)
@@ -124,6 +126,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Define the ingest / analyze / eval subcommands and their flags."""
     parser = argparse.ArgumentParser(prog="sift", description="Incident Investigator")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -160,6 +163,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entry point: parse args and dispatch to the chosen subcommand."""
     # The report uses a few non-ASCII glyphs; Windows consoles default to cp1252 and would crash.
     for stream in (sys.stdout, sys.stderr):
         try:

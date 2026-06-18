@@ -29,6 +29,7 @@ class HDFSAdapter:
     source_name = "HDFS.log"
 
     def parse(self, path: str) -> Iterator[dict]:
+        """Yield one normalized record per non-empty line in the file."""
         with open(path, "r", encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 line = line.rstrip("\n")

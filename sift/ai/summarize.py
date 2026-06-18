@@ -68,6 +68,7 @@ def build_evidence(
 
 
 def build_messages(evidence: dict[str, Any]) -> list[dict[str, str]]:
+    """Assemble the system + user prompt, embedding the evidence as a fenced JSON block."""
     user = (
         "Analyze this incident and return the structured summary.\n\n"
         "EVIDENCE:\n```json\n" + json.dumps(evidence, indent=2) + "\n```"
@@ -91,6 +92,7 @@ def summarize_incident(
 
 
 def _cited_ids(summary: dict) -> tuple[list[int], list[str]]:
+    """Pull every event id and template id the model cited out of the summary object."""
     event_ids: list[int] = []
     template_ids: list[str] = []
     for hyp in summary.get("hypotheses", []) or []:

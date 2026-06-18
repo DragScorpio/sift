@@ -9,7 +9,7 @@ store, and anomaly signals scored against ground-truth labels. The AI is one gro
 on top, not the product.
 
 > **Status: v0.1 shipped.** Runs end-to-end on the public Loghub HDFS benchmark with quantitative results
-> (below). See [`../blueprints/01-sift.md`](../blueprints/01-sift.md) for the full spec and milestones.
+> (below). See the [Roadmap](#roadmap) below for v0.2 / v0.3.
 
 ## Why it's not a prompt wrapper
 
@@ -52,6 +52,24 @@ the labels — the eval reports a sweep to prove it:
 > "flag any block with a WARN/ERROR event" rule flagged ~94% of blocks (precision ~3%). Block prediction
 > therefore uses rare templates only; the error-rate spike stays a *temporal* signal in the report (it
 > correctly pinpoints the 22:00 incident burst). This is exactly what an eval harness is for.
+
+## What it looks like
+
+`sift analyze` mines the log into event templates, flags the rare-template anomalies (signal a) and
+error-rate spikes (signal b) with their supporting event ids, then emits a grounded AI incident report:
+
+![sift analyze — anomaly signals with supporting event ids](docs/images/01-analyze-1.png)
+
+![sift analyze — grounded incident report: ranked hypotheses citing real event and template ids](docs/images/01-analyze-2.png)
+
+`sift eval` scores the whole pipeline against ground-truth labels — template coverage, anomaly
+precision / recall / F1, a threshold sweep, and AI groundedness:
+
+![sift eval — coverage, precision/recall/F1, threshold sweep, groundedness](docs/images/02-eval.png)
+
+All 26 unit tests green (miner, adapter, store, anomaly, eval, groundedness):
+
+![pytest — 26 passed](docs/images/03-tests.png)
 
 ## Quickstart
 
@@ -97,6 +115,9 @@ the score drops and the offending ids are reported.
 5. **AI layer** (`sift/ai`) — turns the anomaly evidence into a strict JSON object (ranked hypotheses, each
    citing real event/template ids) and runs a deterministic groundedness check over it.
 6. **Report** (`sift/report`) — renders a clean markdown incident report from the structured output.
+
+For the engineering rationale behind these choices (own Drain, the anomaly approach and what the eval
+changed, the DuckDB `COPY` decision, the provider-agnostic AI), see [`docs/DESIGN.md`](docs/DESIGN.md).
 
 ## Layout
 

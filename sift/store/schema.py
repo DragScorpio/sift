@@ -3,7 +3,7 @@
 The data model is a planner decision (it's what every engine queries), so it's defined here concretely.
 Worker: build inserts/queries on top; evolve the schema if needed and note it in the blueprint.
 
-Schema evolution (v0.1, noted in ../../blueprints/01-sift.md Decisions log):
+Schema evolution (v0.1):
   * ``events.entity_id`` — the adapter-extracted correlation key (HDFS: the ``blk_*`` block id). Generic
     on purpose so other format adapters can set it to a request id, trace id, etc. The anomaly eval
     groups by this key, so it earns a column rather than living inside ``params``.

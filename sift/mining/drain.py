@@ -60,6 +60,7 @@ class DrainMiner:
 
     @staticmethod
     def _token_key(token: str) -> str:
+        """Tree routing key: any token containing a digit collapses to the wildcard branch."""
         return WILDCARD if _HAS_DIGIT.search(token) else token
 
     def _descend(self, tokens: list[str]) -> list[Template]:
@@ -119,6 +120,7 @@ class DrainMiner:
         return tpl
 
     def mine(self, lines) -> dict[str, Template]:
+        """Feed every line through the miner and return the final id -> template map."""
         for line in lines:
             self.add_log_line(line)
         return self.templates

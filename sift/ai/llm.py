@@ -178,6 +178,7 @@ class OfflineClient:
 
     @staticmethod
     def _extract_evidence(messages: list[dict[str, str]]) -> dict:
+        """Recover the JSON evidence block embedded in the prompt (the offline client's input)."""
         for m in reversed(messages):
             match = _EVIDENCE_FENCE.search(m.get("content", ""))
             if match:
