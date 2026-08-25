@@ -4,6 +4,9 @@ The flow: turn the anomaly signals into an *evidence* object whose every id is r
 the store), hand it to the provider-agnostic LLM with a strict JSON schema, then verify mechanically that
 the model only cited ids that exist. Groundedness is what keeps the AI honest, and it is measured, not
 assumed — a model that invents an event id is caught here and the eval records it.
+
+v0.2: evidence includes signal (c) baseline deviations and incident clusters; the AI may call read-only
+tools over the store in a multi-turn loop before producing the final summary.
 """
 
 from __future__ import annotations
@@ -13,17 +16,22 @@ from typing import Any
 
 from ..store import db
 from .schemas import INCIDENT_SUMMARY_SCHEMA
+from .tools import TOOL_SCHEMAS, execute_tool
 
 _SYSTEM = (
     "You are a site-reliability engineer assistant. You are given structured EVIDENCE mined from a log "
-    "incident: rare event templates, error-rate spikes, and summary statistics. Produce a short plain "
-    "summary and a list of ranked root-cause hypotheses.\n\n"
+    "incident: rare event templates, error-rate spikes, baseline-deviation signals, and incident "
+    "clusters. You may call tools to query the event store for additional context before producing "
+    "your final summary.\n\n"
     "Hard rules:\n"
-    '- Cite ONLY event ids (integers) and template ids (like "E12") that appear in the EVIDENCE block. '
-    "Never invent ids.\n"
+    '- Cite ONLY event ids (integers) and template ids (like "E12") that appear in the EVIDENCE block '
+    "or that you retrieved via tool calls. Never invent ids.\n"
     "- Order hypotheses most-likely first and set a calibrated confidence in [0,1].\n"
     "- Be concise and specific; tie each hypothesis to the ids that support it."
 )
+
+# Maximum tool-call round trips before forcing a final answer.
+_MAX_TOOL_ROUNDS = 3
 
 
 def build_evidence(
@@ -31,10 +39,12 @@ def build_evidence(
     rare_templates: list[dict],
     error_rate_spikes: list[dict],
     predicted_anomalous_blocks: int,
+    baseline_deviations: list[dict] | None = None,
+    clusters: list[dict] | None = None,
 ) -> dict[str, Any]:
     """Assemble the evidence object the model reasons over. All ids here exist in the store."""
     start, end = db.time_range(con)
-    return {
+    evidence: dict[str, Any] = {
         "stats": {
             "events": db.event_count(con),
             "templates": db.template_count(con),
@@ -65,6 +75,30 @@ def build_evidence(
             for s in error_rate_spikes
         ],
     }
+    if baseline_deviations:
+        evidence["baseline_deviations"] = [
+            {
+                "entity_id": d["entity_id"],
+                "jsd": d["jsd"],
+                "template_ids": d.get("template_ids", []),
+                "event_ids": d.get("event_ids", []),
+            }
+            for d in baseline_deviations
+        ]
+    if clusters:
+        evidence["incident_clusters"] = [
+            {
+                "cluster_id": c["cluster_id"],
+                "entity_ids": c["entity_ids"],
+                "template_ids": c["template_ids"],
+                "time_start": c.get("time_start"),
+                "time_end": c.get("time_end"),
+                "score": c["score"],
+                "signal_count": len(c.get("signals", [])),
+            }
+            for c in clusters
+        ]
+    return evidence
 
 
 def build_messages(evidence: dict[str, Any]) -> list[dict[str, str]]:
@@ -82,13 +116,45 @@ def summarize_incident(
     rare_templates: list[dict],
     error_rate_spikes: list[dict],
     predicted_anomalous_blocks: int,
+    baseline_deviations: list[dict] | None = None,
+    clusters: list[dict] | None = None,
 ) -> dict[str, Any]:
     """Run the AI layer end-to-end. Returns ``{summary, evidence, groundedness}``."""
-    evidence = build_evidence(con, rare_templates, error_rate_spikes, predicted_anomalous_blocks)
+    evidence = build_evidence(
+        con,
+        rare_templates,
+        error_rate_spikes,
+        predicted_anomalous_blocks,
+        baseline_deviations,
+        clusters,
+    )
     messages = build_messages(evidence)
-    summary = client.complete(messages, INCIDENT_SUMMARY_SCHEMA)
+
+    # Multi-turn tool-use loop for adapters that support it.
+    if hasattr(client, "complete_with_tools"):
+        summary = _tool_use_loop(con, client, messages)
+    else:
+        summary = client.complete(messages, INCIDENT_SUMMARY_SCHEMA)
+
     grounded = check_groundedness(summary, con)
     return {"summary": summary, "evidence": evidence, "groundedness": grounded}
+
+
+def _tool_use_loop(con, client, messages: list[dict]) -> dict:
+    """Run a multi-turn tool-use conversation, executing tool calls against the store."""
+    tools = TOOL_SCHEMAS
+    for _ in range(_MAX_TOOL_ROUNDS):
+        response = client.complete_with_tools(messages, INCIDENT_SUMMARY_SCHEMA, tools)
+        if not isinstance(response, list):
+            return response
+        # response is a list of tool_use requests.
+        tool_results = []
+        for call in response:
+            result = execute_tool(con, call["name"], call.get("input", {}))
+            tool_results.append({"tool_use_id": call.get("id", ""), "result": result})
+        messages = client.append_tool_results(messages, response, tool_results)
+    # Force a final answer without tools.
+    return client.complete(messages, INCIDENT_SUMMARY_SCHEMA)
 
 
 def _cited_ids(summary: dict) -> tuple[list[int], list[str]]:

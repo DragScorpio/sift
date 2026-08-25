@@ -100,6 +100,39 @@ def render_report(summary: dict, context: dict[str, Any] | None = None) -> str:
             ]
         lines += [""]
 
+    devs = evidence.get("baseline_deviations", [])
+    if devs:
+        lines += [
+            "## Baseline deviations (signal c)",
+            "",
+            "| Entity | JSD | Templates | Example events |",
+            "| --- | --- | --- | --- |",
+        ]
+        for d in devs[:10]:
+            ev = ", ".join(str(e) for e in (d.get("event_ids") or [])[:3])
+            tpls = ", ".join(d.get("template_ids") or [])
+            lines += [f"| {d.get('entity_id')} | {d.get('jsd', 0):.4f} | {tpls} | {ev} |"]
+        lines += [""]
+
+    clusters = evidence.get("incident_clusters", [])
+    if clusters:
+        lines += [
+            "## Incident clusters",
+            "",
+            "| Cluster | Entities | Templates | Score | Time range |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for c in clusters[:10]:
+            ents = len(c.get("entity_ids", []))
+            tpls = len(c.get("template_ids", []))
+            ts = c.get("time_start", "")
+            te = c.get("time_end", "")
+            tr = f"{ts} - {te}" if ts else ""
+            lines += [
+                f"| {c.get('cluster_id')} | {ents} | {tpls} | {c.get('score', 0):.4f} | {tr} |"
+            ]
+        lines += [""]
+
     if grounded:
         frac = grounded.get("grounded_fraction", 1.0)
         lines += [

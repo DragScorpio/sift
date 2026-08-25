@@ -249,6 +249,74 @@ def entities_with_levels(
     return {r[0] for r in rows}
 
 
+def template_counts_per_entity(con: duckdb.DuckDBPyConnection) -> list[tuple]:
+    """``(entity_id, template_id, count)`` for every entity/template pair."""
+    rows = con.execute(
+        "SELECT entity_id, template_id, COUNT(*) AS cnt "
+        "FROM events WHERE entity_id IS NOT NULL "
+        "GROUP BY entity_id, template_id ORDER BY entity_id, template_id"
+    ).fetchall()
+    return [(r[0], r[1], r[2]) for r in rows]
+
+
+def event_count_per_entity(con: duckdb.DuckDBPyConnection) -> dict[str, int]:
+    """Total event count per entity."""
+    rows = con.execute(
+        "SELECT entity_id, COUNT(*) FROM events " "WHERE entity_id IS NOT NULL GROUP BY entity_id"
+    ).fetchall()
+    return {r[0]: r[1] for r in rows}
+
+
+def event_timestamps_for_ids(con: duckdb.DuckDBPyConnection, ids: list[int]) -> list[tuple]:
+    """``(event_id, ts_epoch)`` for the given event ids."""
+    if not ids:
+        return []
+    placeholders = ", ".join("?" for _ in ids)
+    rows = con.execute(
+        f"SELECT event_id, epoch(ts) FROM events WHERE event_id IN ({placeholders}) ORDER BY ts",
+        ids,
+    ).fetchall()
+    return [(r[0], r[1]) for r in rows]
+
+
+def count_template_in_range(
+    con: duckdb.DuckDBPyConnection, template_id: str, start_epoch: float, end_epoch: float
+) -> int:
+    """Count events of ``template_id`` in a time range (inclusive)."""
+    row = con.execute(
+        "SELECT COUNT(*) FROM events "
+        "WHERE template_id = ? AND epoch(ts) >= ? AND epoch(ts) <= ?",
+        [template_id, start_epoch, end_epoch],
+    ).fetchone()
+    return row[0] if row else 0
+
+
+def compare_template_rate(
+    con: duckdb.DuckDBPyConnection, template_id: str, pivot_epoch: float, window_seconds: int = 300
+) -> dict:
+    """Count events of ``template_id`` before vs after ``pivot_epoch`` (within ``window_seconds``)."""
+    before = count_template_in_range(con, template_id, pivot_epoch - window_seconds, pivot_epoch)
+    after = count_template_in_range(con, template_id, pivot_epoch, pivot_epoch + window_seconds)
+    return {
+        "template_id": template_id,
+        "before": before,
+        "after": after,
+        "window_seconds": window_seconds,
+    }
+
+
+def sample_events_for_entity(
+    con: duckdb.DuckDBPyConnection, entity_id: str, limit: int = 10
+) -> list[dict]:
+    """Sample events for a given entity, ordered by time."""
+    rows = con.execute(
+        "SELECT event_id, ts, template_id, params, raw, source, entity_id, level "
+        "FROM events WHERE entity_id = ? ORDER BY ts LIMIT ?",
+        [entity_id, limit],
+    ).fetchall()
+    return [_event_row_to_dict(r) for r in rows]
+
+
 def _event_row_to_dict(r: tuple) -> dict:
     return {
         "event_id": r[0],

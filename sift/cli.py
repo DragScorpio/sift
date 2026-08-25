@@ -15,6 +15,7 @@ import sys
 from . import anomaly, evaluation
 from .ai.llm import get_llm_client
 from .ai.summarize import summarize_incident
+from .correlate import correlate
 from .ingest import ingest_file
 from .report import render_report
 from .store import db
@@ -49,18 +50,20 @@ def cmd_ingest(args: argparse.Namespace) -> int:
 
 
 def _run_signals(con, args):
-    """Run both anomaly signals plus the block-level prediction; shared by analyze and eval."""
+    """Run all anomaly signals plus the block-level prediction; shared by analyze and eval."""
     rare = anomaly.rare_templates(con, top_n=args.top_n, rare_entity_share=args.rare_share)
     spikes = anomaly.error_rate_spike(con, window_seconds=args.window_seconds, k=args.k)
+    deviations = anomaly.baseline_deviation(con, k=args.deviation_k, min_events=args.min_events)
     predicted = anomaly.predict_anomalous_entities(con, rare_entity_share=args.rare_share)
-    return rare, spikes, predicted
+    clusters = correlate(rare, spikes, deviations, con)
+    return rare, spikes, deviations, predicted, clusters
 
 
 def cmd_analyze(args: argparse.Namespace) -> int:
     """Run the anomaly signals, then emit a grounded AI summary + report."""
     con = connect(args.db)
     try:
-        rare, spikes, predicted = _run_signals(con, args)
+        rare, spikes, deviations, predicted, clusters = _run_signals(con, args)
         print(f"top {len(rare)} rare templates (signal a):")
         for r in rare:
             ids = ", ".join(map(str, r["event_ids"]))
@@ -75,13 +78,34 @@ def cmd_analyze(args: argparse.Namespace) -> int:
                 f"  {s['window_start']}  errors={s['errors']}/{s['total']}  "
                 f"rate={s['error_rate'] * 100:.2f}%  ev=[{ids}]"
             )
+        print(f"baseline deviations (signal c): {len(deviations)}")
+        for d in deviations[:10]:
+            ids = ", ".join(map(str, d["event_ids"]))
+            print(
+                f"  {d['entity_id']:>20}  jsd={d['jsd']:.4f}  "
+                f"templates={d['template_ids']}  ev=[{ids}]"
+            )
+        print(f"incident clusters: {len(clusters)}")
+        for c in clusters[:5]:
+            print(
+                f"  {c['cluster_id']}  entities={len(c['entity_ids'])}  "
+                f"templates={len(c['template_ids'])}  score={c['score']:.4f}"
+            )
         print(f"blocks predicted anomalous: {len(predicted):,}\n")
 
         if args.no_ai:
             return 0
 
         client = get_llm_client()
-        result = summarize_incident(con, client, rare, spikes, len(predicted))
+        result = summarize_incident(
+            con,
+            client,
+            rare,
+            spikes,
+            len(predicted),
+            deviations,
+            clusters,
+        )
         context = {
             "evidence": result["evidence"],
             "groundedness": result["groundedness"],
@@ -112,11 +136,26 @@ def cmd_eval(args: argparse.Namespace) -> int:
             "anomaly_threshold_sweep": evaluation.run_threshold_sweep(con, args.labels),
         }
         if not args.no_ai:
-            rare, spikes, predicted = _run_signals(con, args)
+            rare, spikes, deviations, predicted, clusters = _run_signals(con, args)
             client = get_llm_client()
-            ai = summarize_incident(con, client, rare, spikes, len(predicted))
+            ai = summarize_incident(
+                con,
+                client,
+                rare,
+                spikes,
+                len(predicted),
+                deviations,
+                clusters,
+            )
             results["groundedness"] = ai["groundedness"]
             results["ai_provider"] = _client_meta(client)
+            results["hypothesis_quality"] = evaluation.run_hypothesis_quality(
+                ai["summary"],
+                ai["evidence"],
+                client,
+            )
+        if args.log_path and not args.no_drain3:
+            results["drain3_comparison"] = evaluation.run_drain3_comparison(con, args.log_path)
         path = evaluation.save_results(results, out_dir=args.out_dir)
     finally:
         con.close()
@@ -144,6 +183,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_analyze.add_argument("--rare-share", type=float, default=anomaly.DEFAULT_RARE_ENTITY_SHARE)
     p_analyze.add_argument("--window-seconds", type=int, default=anomaly.DEFAULT_WINDOW_SECONDS)
     p_analyze.add_argument("--k", type=float, default=anomaly.DEFAULT_SPIKE_K)
+    p_analyze.add_argument("--deviation-k", type=float, default=anomaly.DEFAULT_DEVIATION_K)
+    p_analyze.add_argument("--min-events", type=int, default=anomaly.DEFAULT_MIN_EVENTS)
     p_analyze.add_argument("--out", help="write the markdown report to this path")
     p_analyze.add_argument("--no-ai", action="store_true", help="skip the LLM step (signals only)")
     p_analyze.set_defaults(func=cmd_analyze)
@@ -155,8 +196,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--top-n", type=int, default=20)
     p_eval.add_argument("--window-seconds", type=int, default=anomaly.DEFAULT_WINDOW_SECONDS)
     p_eval.add_argument("--k", type=float, default=anomaly.DEFAULT_SPIKE_K)
+    p_eval.add_argument("--deviation-k", type=float, default=anomaly.DEFAULT_DEVIATION_K)
+    p_eval.add_argument("--min-events", type=int, default=anomaly.DEFAULT_MIN_EVENTS)
     p_eval.add_argument("--out-dir", default="eval/results")
     p_eval.add_argument("--no-ai", action="store_true", help="skip groundedness (no LLM call)")
+    p_eval.add_argument("--log-path", help="path to the raw log file (for drain3 comparison)")
+    p_eval.add_argument("--no-drain3", action="store_true", help="skip drain3 baseline comparison")
     p_eval.set_defaults(func=cmd_eval)
 
     return parser

@@ -121,3 +121,49 @@ Results are written to `eval/results/latest.json` so they are versioned and regr
   baseline-deviation signal (v0.2) is the rigorous version of that idea.
 - Hypotheses are single-shot. v0.2 adds read-only tool calls over the store and LLM-as-judge scoring of
   hypothesis quality, plus a `drain3` baseline comparison for the miner.
+
+## v0.2 additions
+
+### 8. Baseline deviation (signal c)
+
+The v0.1 rare-template signal is binary: a block either contains a rare type or it doesn't. Baseline
+deviation is the continuous version: how much does a block's template mix differ from the average?
+
+For each block, build a template-frequency distribution (what fraction of the block's events fall into each
+template). Compute the same distribution averaged across all blocks (the "baseline"). Measure
+Jensen-Shannon divergence (JSD) between the two. JSD is bounded [0, ln(2)], symmetric, and well-defined
+for distributions with zeros. Blocks whose JSD exceeds mean + k*std are flagged.
+
+This catches blocks that are anomalous not because they contain a rare *type*, but because their *mix* of
+even common types is unusual (e.g., a block with ten times the normal ratio of one event type).
+
+### 9. Correlation engine
+
+Anomaly signals fire independently; the correlation engine groups them into incident clusters. Two anomalies
+merge into one cluster if they share an entity (block) or their supporting events fall within a configurable
+time window. The algorithm is union-find: each anomaly is a node, entity overlap and temporal proximity
+create edges, and connected components become clusters. Each cluster carries a score (the max of its
+constituent anomaly scores), the set of involved entities and templates, and a time range.
+
+### 10. AI tool calls
+
+The AI layer can now call read-only tools over the event store in a multi-turn loop before producing its
+final summary. Tools: `count_template` (event count for a template, optionally in a time range),
+`compare_rates` (before/after a pivot timestamp), `get_events` (sample events for an entity),
+`sample_template_events` (sample event ids for a template). The Anthropic adapter does real multi-turn
+tool use; the OfflineClient skips tools and works from the enriched evidence.
+
+### 11. LLM-as-judge
+
+Hypothesis quality is now scored, not just assumed. Three axes (1-5 each): relevance (does the hypothesis
+address a real failure mode?), groundedness (does it cite real evidence?), and specificity (is it
+actionable?). For the offline client, a deterministic judge matches hypothesis text against known HDFS
+failure modes. For real models, the same LLM is asked to score its own hypotheses against a rubric. The
+result is an aggregate quality score in [0, 1] reported alongside the other eval metrics.
+
+### 12. drain3 baseline comparison
+
+The eval now optionally runs `drain3` (the reference open-source Drain implementation) on the same input
+and compares: template count, exact template overlap, and templates unique to each miner. This is the
+"calibration against an established baseline" the blueprint called for. `drain3` is an optional
+dependency; the comparison degrades gracefully to a stub if it is not installed.

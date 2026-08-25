@@ -1,9 +1,11 @@
 """Eval harness — a first-class deliverable, not an afterthought.
 
-Three measurements for v0.1:
+Three measurements for v0.1, plus two more for v0.2:
   * template coverage  — fraction of read lines that parsed to a template (adapter + miner working),
   * anomaly precision/recall/F1 — block-level predictions vs HDFS ``anomaly_label.csv`` ground truth,
-  * groundedness — fraction of the AI layer's cited ids that exist in the store (deterministic).
+  * groundedness — fraction of the AI layer's cited ids that exist in the store (deterministic),
+  * drain3 baseline — template quality comparison vs drain3 on the same input (v0.2),
+  * hypothesis quality — LLM-as-judge scoring against a rubric (v0.2).
 
 Results are JSON, versioned under ``eval/results/`` so regressions are visible across commits. Thresholds
 are first-principles defaults; they are never tuned against the labels.
@@ -156,3 +158,173 @@ def save_results(
     path.write_bytes(blob)
     (out / "latest.json").write_bytes(blob)
     return str(path)
+
+
+# --------------------------------------------------------------------------- drain3 baseline (v0.2)
+
+
+def run_drain3_comparison(con, log_path: str) -> dict[str, Any]:
+    """Compare the own Drain miner's templates against drain3 on the same input.
+
+    drain3 is an optional dependency; returns a stub result if it is not installed.
+    """
+    try:
+        from drain3 import TemplateMiner as Drain3Miner
+        from drain3.template_miner_config import TemplateMinerConfig
+    except ImportError:
+        return {
+            "available": False,
+            "note": "drain3 not installed; install with: pip install drain3",
+        }
+
+    config = TemplateMinerConfig()
+    config.drain_sim_th = 0.4
+    config.drain_depth = 4
+    d3 = Drain3Miner(config=config)
+
+    lines_read = 0
+    with open(log_path, "r", encoding="utf-8") as fh:
+        for line in fh:
+            line = line.rstrip("\n")
+            if line:
+                d3.add_log_message(line)
+                lines_read += 1
+
+    d3_clusters = d3.drain.clusters
+    d3_count = len(d3_clusters)
+
+    # Own miner stats from the store.
+    own_count = db.template_count(con)
+    own_templates = con.execute("SELECT template FROM templates ORDER BY template_id").fetchall()
+    own_set = {r[0] for r in own_templates}
+
+    d3_set = set()
+    for c in d3_clusters:
+        d3_set.add(c.get_template())
+
+    # Overlap: how many templates appear in both sets (fuzzy match by exact string).
+    overlap = own_set & d3_set
+
+    return {
+        "available": True,
+        "own_templates": own_count,
+        "drain3_templates": d3_count,
+        "exact_overlap": len(overlap),
+        "own_only": own_count - len(overlap),
+        "drain3_only": d3_count - len(overlap),
+        "lines_read": lines_read,
+    }
+
+
+# --------------------------------------------------------------------------- LLM-as-judge (v0.2)
+
+
+# Known HDFS failure modes for calibration (golden cases).
+HDFS_GOLDEN_CASES: list[dict[str, Any]] = [
+    {
+        "cause_keywords": ["replication", "replicate", "replica"],
+        "description": "Block replication failure",
+        "min_relevance": 3,
+    },
+    {
+        "cause_keywords": ["exception", "error", "serving"],
+        "description": "DataNode serving exception",
+        "min_relevance": 3,
+    },
+    {
+        "cause_keywords": ["timeout", "timed out", "pending"],
+        "description": "Pending replication timeout",
+        "min_relevance": 3,
+    },
+]
+
+
+def run_hypothesis_quality(
+    summary: dict,
+    evidence: dict,
+    client,
+    golden_cases: list[dict] | None = None,
+) -> dict[str, Any]:
+    """Score hypothesis quality using LLM-as-judge (or deterministic scoring for offline client).
+
+    Returns per-hypothesis scores on relevance/groundedness/specificity (1-5 each) and an aggregate.
+    """
+    from .ai.llm import OfflineClient
+
+    hypotheses = summary.get("hypotheses", []) or []
+    if not hypotheses:
+        return {"scores": [], "overall_quality": 0.0, "judge": "none"}
+
+    if isinstance(client, OfflineClient):
+        return _offline_judge(hypotheses, evidence, golden_cases or HDFS_GOLDEN_CASES)
+
+    return _llm_judge(hypotheses, evidence, client)
+
+
+def _offline_judge(
+    hypotheses: list[dict],
+    evidence: dict,
+    golden_cases: list[dict],
+) -> dict[str, Any]:
+    """Deterministic judge: score hypotheses based on keyword matching against golden cases."""
+    scores = []
+    for i, h in enumerate(hypotheses):
+        cause = (h.get("cause") or "").lower()
+        ev_ids = h.get("evidence_event_ids", [])
+        tpl_ids = h.get("evidence_template_ids", [])
+
+        # Relevance: does the cause mention any known failure mode?
+        relevance = 2
+        for gc in golden_cases:
+            if any(kw in cause for kw in gc["cause_keywords"]):
+                relevance = 4
+                break
+
+        # Groundedness: does it cite any ids at all?
+        groundedness = 4 if (ev_ids or tpl_ids) else 1
+
+        # Specificity: does it mention a template id or block?
+        specificity = 2
+        if tpl_ids:
+            specificity = 4
+        if any(term in cause for term in ("E1", "E2", "blk_", "block")):
+            specificity = max(specificity, 3)
+
+        scores.append(
+            {
+                "hypothesis_index": i,
+                "relevance": relevance,
+                "groundedness": groundedness,
+                "specificity": specificity,
+                "rationale": "deterministic scoring (offline judge)",
+            }
+        )
+
+    per_hyp_avg = [(s["relevance"] + s["groundedness"] + s["specificity"]) / 3 / 5 for s in scores]
+    overall = sum(per_hyp_avg) / len(per_hyp_avg) if per_hyp_avg else 0.0
+
+    return {"scores": scores, "overall_quality": round(overall, 6), "judge": "offline"}
+
+
+def _llm_judge(
+    hypotheses: list[dict],
+    evidence: dict,
+    client,
+) -> dict[str, Any]:
+    """Use the LLM as a judge to score hypothesis quality against the rubric."""
+    from .ai.schemas import HYPOTHESIS_JUDGE_SCHEMA, JUDGE_SYSTEM_PROMPT
+
+    user_msg = (
+        "Score each hypothesis below.\n\n"
+        "EVIDENCE (context the hypotheses were derived from):\n"
+        f"```json\n{json.dumps(evidence, indent=2)}\n```\n\n"
+        "HYPOTHESES:\n"
+        f"```json\n{json.dumps(hypotheses, indent=2)}\n```"
+    )
+    messages = [
+        {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
+        {"role": "user", "content": user_msg},
+    ]
+    result = client.complete(messages, HYPOTHESIS_JUDGE_SCHEMA)
+    result["judge"] = "llm"
+    return result

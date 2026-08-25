@@ -8,8 +8,8 @@ The defensible value is the log-intelligence engine — a from-scratch Drain tem
 store, and anomaly signals scored against ground-truth labels. The AI is one grounded, measured component
 on top, not the product.
 
-> **Status: v0.1 shipped.** Runs end-to-end on the public Loghub HDFS benchmark with quantitative results
-> (below). See the [Roadmap](#roadmap) below for v0.2 / v0.3.
+> **Status: v0.2 shipped.** Runs end-to-end on the public Loghub HDFS benchmark with quantitative results
+> (below). See the [Roadmap](#roadmap) below for v0.3.
 
 ## Why it's not a prompt wrapper
 
@@ -110,11 +110,15 @@ the score drops and the offending ids are reported.
    eval baseline, never as the shipped miner.
 3. **Store** (`sift/store`) — DuckDB columnar `events` + `templates` tables; bulk-loaded via `COPY`
    (≈250k rows/second) so analytical queries back every engine above.
-4. **Anomaly engine** (`sift/anomaly`) — (a) rare/never-before-seen templates and (b) error-rate spikes in
-   sliding time windows, each returning scored anomalies with their supporting event ids.
-5. **AI layer** (`sift/ai`) — turns the anomaly evidence into a strict JSON object (ranked hypotheses, each
-   citing real event/template ids) and runs a deterministic groundedness check over it.
-6. **Report** (`sift/report`) — renders a clean markdown incident report from the structured output.
+4. **Anomaly engine** (`sift/anomaly`) — three signals: (a) rare/never-before-seen templates,
+   (b) error-rate spikes in sliding time windows, and (c) baseline-deviation blocks (JSD of a block's
+   template mix vs the global baseline). Each returns scored anomalies with supporting event ids.
+5. **Correlation** (`sift/correlate`) — groups co-occurring anomalies into incident clusters by entity
+   overlap and temporal proximity (union-find over shared blocks and adjacent time windows).
+6. **AI layer** (`sift/ai`) — turns the anomaly evidence into a strict JSON object (ranked hypotheses,
+   each citing real event/template ids), optionally calling read-only tools over the store in a
+   multi-turn loop, then runs a deterministic groundedness check.
+7. **Report** (`sift/report`) — renders a clean markdown incident report from the structured output.
 
 For the engineering rationale behind these choices (own Drain, the anomaly approach and what the eval
 changed, the DuckDB `COPY` decision, the provider-agnostic AI), see [`docs/DESIGN.md`](docs/DESIGN.md).
@@ -122,17 +126,19 @@ changed, the DuckDB `COPY` decision, the provider-agnostic AI), see [`docs/DESIG
 ## Layout
 
 ```
-sift/        ingest · mining (own Drain) · store (DuckDB) · anomaly · ai · report · evaluation
+sift/        ingest · mining (own Drain) · store (DuckDB) · anomaly · correlate · ai · report · evaluation
 eval/        dataset download/slice script · runners · versioned results (latest.json)
-tests/       26 unit tests (miner, adapter, store, anomaly, eval, groundedness)
+tests/       40 unit tests (miner, adapter, store, anomaly, correlation, tools, eval, groundedness, judge)
 data/        gitignored; see data/README.md for the dataset + license
 ```
 
 ## Roadmap
 
-- **v0.2** — baseline-deviation signal, anomaly correlation into incident clusters, ranked hypotheses with
-  read-only tool calls over the store, LLM-as-judge hypothesis-quality scoring, and a `drain3` baseline
-  comparison in the eval.
+- **v0.1** — own Drain miner, HDFS adapter, DuckDB store, rare-template + error-rate-spike signals,
+  provider-agnostic AI with groundedness check, eval harness. 26 tests.
+- **v0.2** (current) — baseline-deviation signal (JSD), anomaly correlation into incident clusters,
+  read-only AI tool calls over the store, LLM-as-judge hypothesis scoring, `drain3` baseline comparison.
+  40 tests.
 - **v0.3** — FastAPI backend + a minimal React timeline/anomaly explorer, and a second dataset adapter
   (BGL or Linux) to exercise the format-adapter abstraction.
 

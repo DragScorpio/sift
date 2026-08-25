@@ -111,6 +111,66 @@ class AnthropicAdapter:
 
         return _cached(self.cache_dir, "anthropic", self.model, messages, schema, call)
 
+    def complete_with_tools(
+        self, messages: list[dict], schema: dict, tools: list[dict]
+    ) -> dict | list[dict]:
+        """Multi-turn: return structured output or a list of tool-call requests."""
+        import anthropic
+
+        client = anthropic.Anthropic()
+        system, convo = _split_system(messages)
+        api_tools = [
+            {"name": t["name"], "description": t["description"], "input_schema": t["input_schema"]}
+            for t in tools
+        ]
+        api_tools.append(
+            {
+                "name": _TOOL_NAME,
+                "description": "Emit the grounded incident summary as structured data.",
+                "input_schema": schema,
+            }
+        )
+        resp = client.messages.create(
+            model=self.model,
+            max_tokens=4000,
+            system=system or anthropic.NOT_GIVEN,
+            messages=convo,
+            tools=api_tools,
+        )
+        tool_calls = []
+        for block in resp.content:
+            if block.type == "tool_use":
+                if block.name == _TOOL_NAME:
+                    return dict(block.input)
+                tool_calls.append({"id": block.id, "name": block.name, "input": dict(block.input)})
+        if tool_calls:
+            return tool_calls
+        raise RuntimeError("Anthropic response contained no tool_use block")
+
+    @staticmethod
+    def append_tool_results(
+        messages: list[dict], calls: list[dict], results: list[dict]
+    ) -> list[dict]:
+        """Append assistant tool_use + user tool_result messages for the next turn."""
+        import json as _json
+
+        assistant_content = [
+            {"type": "tool_use", "id": c["id"], "name": c["name"], "input": c.get("input", {})}
+            for c in calls
+        ]
+        user_content = [
+            {
+                "type": "tool_result",
+                "tool_use_id": r["tool_use_id"],
+                "content": _json.dumps(r["result"]),
+            }
+            for r in results
+        ]
+        return messages + [
+            {"role": "assistant", "content": assistant_content},
+            {"role": "user", "content": user_content},
+        ]
+
 
 class OpenAIAdapter:
     """Structured output via the ``json_schema`` response format."""
@@ -139,8 +199,9 @@ class OpenAIAdapter:
 
 class OfflineClient:
     """Deterministic, no-network client. Reads the JSON evidence embedded in the prompt and composes a
-    grounded summary from the top rare templates. Used when no API key is set and in tests; by
-    construction every cited id is real, which is exactly what makes it a clean groundedness baseline.
+    grounded summary from the top rare templates and baseline deviations. Used when no API key is set and
+    in tests; by construction every cited id is real, which is exactly what makes it a clean groundedness
+    baseline.
     """
 
     model = "offline-deterministic"
@@ -149,6 +210,8 @@ class OfflineClient:
         evidence = self._extract_evidence(messages)
         rares = evidence.get("rare_templates", [])[:3]
         spikes = evidence.get("error_rate_spikes", [])
+        deviations = evidence.get("baseline_deviations", [])[:2]
+        clusters = evidence.get("incident_clusters", [])
 
         hypotheses = []
         for r in rares:
@@ -165,13 +228,29 @@ class OfflineClient:
                     "evidence_template_ids": [r.get("template_id")] if r.get("template_id") else [],
                 }
             )
+        for d in deviations:
+            ev_ids = list(d.get("event_ids", []))
+            hypotheses.append(
+                {
+                    "cause": (
+                        f"Block {d.get('entity_id')} has an unusual template mix "
+                        f"(JSD={d.get('jsd', 0):.4f}), deviating from the baseline distribution."
+                    ),
+                    "confidence": round(min(0.7, float(d.get("jsd", 0.3))), 3),
+                    "evidence_event_ids": ev_ids,
+                    "evidence_template_ids": list(d.get("template_ids", [])),
+                }
+            )
 
         n_templates = evidence.get("stats", {}).get("templates")
         n_events = evidence.get("stats", {}).get("events")
+        n_clusters = len(clusters)
         summary = (
             f"Across {n_events} events and {n_templates} mined templates, "
-            f"{len(rares)} rare event type(s) and {len(spikes)} error-rate spike window(s) stand out. "
-            "The rare event types concentrate in a small fraction of blocks and are the leading "
+            f"{len(rares)} rare event type(s), {len(spikes)} error-rate spike window(s), "
+            f"and {len(deviations)} baseline-deviation block(s) stand out"
+            + (f", grouped into {n_clusters} incident cluster(s)" if n_clusters else "")
+            + ". The rare event types concentrate in a small fraction of blocks and are the leading "
             "candidates for the incident's root cause."
         )
         return {"summary": summary, "hypotheses": hypotheses}

@@ -1,6 +1,6 @@
 [project]
 name = "sift"
-version = "0.0.1"
+version = "0.2.0"
 description = "Incident Investigator: log mining + anomaly detection + evaluated AI root-cause hypotheses."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -13,6 +13,7 @@ dependencies = [
 [project.optional-dependencies]
 anthropic = ["anthropic>=0.40"]
 openai = ["openai>=1.40"]
+drain3 = ["drain3>=0.9"]
 dev = ["pytest>=8", "ruff>=0.6", "black>=24.0"]
 
 [project.scripts]

@@ -58,10 +58,3 @@ def test_error_levels_can_be_opted_in_for_prediction(make_store, clean_lines):
         assert rare_only <= with_errors
     finally:
         con.close()
-
-
-def test_baseline_deviation_is_v0_2():
-    import pytest
-
-    with pytest.raises(NotImplementedError):
-        anomaly.baseline_deviation(None)
